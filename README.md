@@ -18,7 +18,8 @@ netbird-overlay/
 ├── profiles/{repo_name,categories}
 └── net-vpn/netbird-bin/
     ├── netbird-bin-0.82.0.ebuild      # kept as a fallback, see Upgrading
-    ├── netbird-bin-0.83.0.ebuild
+    ├── netbird-bin-0.83.0.ebuild      # kept as a fallback, see Upgrading
+    ├── netbird-bin-0.84.1.ebuild
     ├── metadata.xml · Manifest
     └── files/
         ├── netbird.service            # systemd unit
@@ -100,10 +101,13 @@ rc-service netbird restart                              # OpenRC
 The restart is left to you on purpose: if you are connected over the NetBird
 mesh, it drops that session.
 
-0.82.0 stays in the overlay as a fallback for 0.83.0, which changes how
-profiles are stored (see Runtime notes). The first 0.83.0 start migrates
-`/var/lib/netbird` in place, so back it up before upgrading if you may want
-to go back:
+Older versions stay in the overlay as fallbacks. 0.83.0 is the one to go back
+to from 0.84.1, whose breaking changes are only in the CLI flags (see Runtime
+notes): `emerge -av1 =net-vpn/netbird-bin-0.83.0`, nothing else to undo.
+
+0.82.0 is the fallback from 0.83.0, which changes how profiles are stored
+(see Runtime notes). The first 0.83.0 start migrates `/var/lib/netbird` in
+place, so back it up before upgrading from 0.82.0 if you may want to go back:
 
 ```bash
 systemctl stop netbird
@@ -118,9 +122,9 @@ rm -rf /var/lib/netbird && mv /var/lib/netbird.pre-0.83 /var/lib/netbird
 systemctl start netbird
 ```
 
-With both versions in the overlay, `emerge -u` picks 0.83.0. To stay on 0.82.0,
-mask the newer one: `echo '>=net-vpn/netbird-bin-0.83.0' >>
-/etc/portage/package.mask/netbird`.
+`emerge -u` always picks the newest version in the overlay. To stay on an
+older one, mask everything above it, for example
+`echo '>=net-vpn/netbird-bin-0.84.0' >> /etc/portage/package.mask/netbird`.
 
 ## USE flags
 
@@ -128,9 +132,10 @@ mask the newer one: `echo '>=net-vpn/netbird-bin-0.83.0' >>
 |---|---|---|
 | `ui` | on | Installs the `netbird-ui` tray app, its icon and desktop entry, and pulls in GTK4 / WebKitGTK 6 |
 
-`REQUIRED_USE="ui? ( amd64 )"` — upstream builds the UI for linux/amd64 only,
-and the arm64 UI asset returns 404. The CLI itself is available for both
-amd64 and arm64.
+Since 0.84.0 upstream builds the UI for arm64 as well, so `USE=ui` works on
+both amd64 and arm64. The 0.82.0 and 0.83.0 ebuilds still carry
+`REQUIRED_USE="ui? ( amd64 )"`, because those releases have no arm64 UI.
+On arm64, `net-libs/webkit-gtk:6` is still `~arm64` in `::gentoo`.
 
 ## Runtime notes
 
@@ -164,6 +169,7 @@ package does not use. Set the same options on the packaged service instead:
 | `--allow-group <group>` | Socket becomes `0660` for that group; other accounts cannot connect. Prefer `gid:<n>`, which needs no group lookup at boot |
 | `NB_DISABLE_PROFILE_OWNERSHIP=true` | All local users share all profiles; pair it with `--allow-group` |
 | `NB_DISABLE_DEFAULT_PROFILE_CLAIM=true` | The `default` profile stays unowned until root claims it, recommended on servers |
+| `NB_DISABLE_NETWORK_CHANGE_REDIAL=true` | Since 0.84.0 a default route change no longer restarts the engine; this brings the restart back |
 
 On OpenRC, `/etc/conf.d/netbird` carries commented examples. On systemd, run
 `systemctl edit netbird` and add, for example:
@@ -177,6 +183,22 @@ ExecStart=/usr/bin/netbird service run --allow-group gid:1001
 
 `--daemon-addr tcp://…` stops working in 0.83.0, because a TCP connection
 carries no caller identity. The packaged units use the default Unix socket.
+
+0.84.0 reorganised the CLI flags. `--setup-key`, `--setup-key-file`,
+`--preshared-key`, `--hostname` and `-m` only work on `up` and `login`,
+`--config` only on `service run`, and `--admin-url` is gone. Some commands no
+longer read flag values from `NB_*` environment variables. Every flag the
+packaged unit, init script and `/etc/conf.d/netbird` examples use was checked
+against the 0.84.1 binary and still works; `--management-url` on
+`service run` is now hidden but still accepted. Your own scripts may need
+updating.
+
+0.84.0 adds a VNC server for the Dashboard's browser viewer. It is off until
+enabled on the peer (`netbird up --allow-server-vnc`, or Settings → VNC in the
+tray). Its helpers are optional, so the package does not pull them in:
+`x11-base/xorg-server[xvfb]` for a separate desktop, `x11-misc/xclip` or
+`x11-misc/xsel` for the clipboard, and `sys-apps/dbus[X]` for a session bus on
+that desktop.
 
 The systemd unit orders after `network.target`, not `network-online.target`,
 the same as upstream's own unit. The daemon retries its management connection
@@ -229,8 +251,10 @@ git mv netbird-bin-<old>.ebuild netbird-bin-<new>.ebuild
 ebuild netbird-bin-<new>.ebuild manifest
 ```
 
-Check whether upstream has started publishing an arm64 UI archive before
-relaxing `REQUIRED_USE`. Diff `.goreleaser_ui.yaml` and
+The arm64 UI archive (since 0.84.0) is listed in the unversioned
+`netbird-ui_linux_arm64_checksums.txt`, not in `netbird-ui_<ver>_checksums.txt`,
+so verify it against that file; its build config is
+`.goreleaser_ui_linux_arm64.yaml`. Diff `.goreleaser_ui.yaml` and
 `client/ui/build/linux/` against the previous tag too — that is where the
 vendored desktop entry and polkit action come from, and both have changed
 under a version bump before. Upstream also ships
